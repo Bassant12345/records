@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>نظام إدارة البيانات والسجلات</title>
+  <!-- مكتبات Firebase بصيغة Script مباشر من أسرع CDN مفتوح -->
+  <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-app-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-firestore-compat.js"></script>
   <style>
     :root {
       --primary: #1e3a8a;
@@ -66,7 +70,7 @@
         <label>كلمة المرور</label>
         <input type="password" id="login-password" placeholder="••••••••" />
       </div>
-      <button type="button" class="btn btn-primary btn-block" id="login-btn">دخول</button>
+      <button type="button" class="btn btn-primary btn-block" id="login-btn" onclick="doLogin()">دخول</button>
       <p id="login-error" style="color: var(--danger); text-align: center; font-size: 0.9rem; margin-top: 10px; font-weight: 600;"></p>
     </div>
   </div>
@@ -74,7 +78,7 @@
   <div id="app-screen" class="hidden">
     <header>
       <h1>سجل البيانات والمتابعة</h1>
-      <button id="logout-btn" class="btn btn-outline">تسجيل خروج</button>
+      <button id="logout-btn" class="btn btn-outline" onclick="doLogout()">تسجيل خروج</button>
     </header>
 
     <div class="container">
@@ -101,3 +105,278 @@
             <div class="form-group"><label>النشاط</label><input type="text" id="activity" /></div>
             <div class="form-group"><label>القضية / القضايا السابقة</label><input type="text" id="caseNumber" /></div>
             <div class="form-group"><label>التهمة</label><input type="text" id="charge" /></div>
+            <div class="form-group"><label>الحكم</label><input type="text" id="verdict" /></div>
+            <div class="form-group"><label>رقم العموم</label><input type="text" id="generalNumber" /></div>
+            <div class="form-group"><label>بداية الحبس</label><input type="text" id="prisonStart" placeholder="مثال: 2024/01/15" /></div>
+            <div class="form-group"><label>نهاية الحبس</label><input type="text" id="prisonEnd" placeholder="مثال: 2027/01/15" /></div>
+          </div>
+          <div style="display: flex; gap: 10px; margin-top: 15px;">
+            <button type="submit" class="btn btn-primary" id="save-btn">حفظ البيانات</button>
+            <button type="button" class="btn btn-secondary" id="cancel-form-btn">إلغاء</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="records-container" class="records-grid"></div>
+      <div id="status-msg" class="status-msg">جاري تحميل البيانات...</div>
+    </div>
+  </div>
+
+  <script>
+    const loginError = document.getElementById("login-error");
+    const loginBtn = document.getElementById("login-btn");
+    const loginScreen = document.getElementById("login-screen");
+    const appScreen = document.getElementById("app-screen");
+
+    if (typeof firebase === "undefined") {
+      loginError.textContent = "تعذر تحميل مكتبة النظام، تأكد من اتصال الإنترنت ثم أعد تحميل الصفحة.";
+    }
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAEslu9x4lDdTRt2h0TYWqZMhwTh02fw7I",
+      authDomain: "records-app-fe3c4.firebaseapp.com",
+      projectId: "records-app-fe3c4",
+      storageBucket: "records-app-fe3c4.firebasestorage.app",
+      messagingSenderId: "577370359072",
+      appId: "1:577370359072:web:2a162fad8a361604454345",
+      measurementId: "G-GD9G1XCM4K"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    const recordsCol = db.collection("records");
+
+    let allRecords = [];
+    let currentPhotoBase64 = "";
+
+    auth.onAuthStateChanged((user) => {
+      if (user) {
+        loginScreen.classList.add("hidden");
+        appScreen.classList.remove("hidden");
+        loadRecords();
+      } else {
+        loginScreen.classList.remove("hidden");
+        appScreen.classList.add("hidden");
+      }
+    });
+
+    function doLogin() {
+      loginError.textContent = "";
+      const email = document.getElementById("login-email").value.trim();
+      const password = document.getElementById("login-password").value;
+      if (!email || !password) {
+        loginError.textContent = "اكتب البريد الإلكتروني وكلمة المرور أولاً";
+        return;
+      }
+      loginBtn.disabled = true;
+      loginBtn.textContent = "جاري الدخول...";
+      auth.signInWithEmailAndPassword(email, password)
+        .catch((err) => {
+          loginError.textContent = "خطأ: " + (err.code || err.message);
+        })
+        .finally(() => {
+          loginBtn.disabled = false;
+          loginBtn.textContent = "دخول";
+        });
+    }
+
+    function doLogout() {
+      auth.signOut();
+    }
+
+    document.getElementById("login-password").addEventListener("keypress", (e) => {
+      if (e.key === "Enter") doLogin();
+    });
+
+    const formContainer = document.getElementById("form-container");
+    const recordForm = document.getElementById("record-form");
+    const recordsContainer = document.getElementById("records-container");
+    const statusMsg = document.getElementById("status-msg");
+    const searchInput = document.getElementById("search-input");
+    const photoInput = document.getElementById("photo-input");
+    const photoPreview = document.getElementById("photo-preview");
+
+    document.getElementById("toggle-form-btn").addEventListener("click", () => {
+      resetForm();
+      formContainer.classList.remove("hidden");
+    });
+    document.getElementById("cancel-form-btn").addEventListener("click", () => {
+      formContainer.classList.add("hidden");
+      resetForm();
+    });
+
+    photoInput.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const maxW = 300;
+          const scale = maxW / img.width;
+          canvas.width = maxW;
+          canvas.height = img.height * scale;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          currentPhotoBase64 = canvas.toDataURL("image/jpeg", 0.7);
+          photoPreview.src = currentPhotoBase64;
+          photoPreview.classList.remove("hidden");
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    recordForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const saveBtn = document.getElementById("save-btn");
+      saveBtn.disabled = true;
+      saveBtn.textContent = "جاري الحفظ...";
+      const editId = document.getElementById("edit-id").value;
+      const data = {
+        fullName: document.getElementById("fullName").value.trim(),
+        nickname: document.getElementById("nickname").value.trim(),
+        nationalId: document.getElementById("nationalId").value.trim(),
+        motherName: document.getElementById("motherName").value.trim(),
+        residence: document.getElementById("residence").value.trim(),
+        activity: document.getElementById("activity").value.trim(),
+        caseNumber: document.getElementById("caseNumber").value.trim(),
+        charge: document.getElementById("charge").value.trim(),
+        verdict: document.getElementById("verdict").value.trim(),
+        generalNumber: document.getElementById("generalNumber").value.trim(),
+        prisonStart: document.getElementById("prisonStart").value.trim(),
+        prisonEnd: document.getElementById("prisonEnd").value.trim(),
+        photo: currentPhotoBase64,
+        updatedAt: Date.now()
+      };
+      try {
+        if (editId) {
+          await recordsCol.doc(editId).update(data);
+        } else {
+          data.createdAt = Date.now();
+          await recordsCol.add(data);
+        }
+        formContainer.classList.add("hidden");
+        resetForm();
+        await loadRecords();
+      } catch (err) {
+        alert("حدث خطأ أثناء الحفظ: " + err.message);
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "حفظ البيانات";
+      }
+    });
+
+    async function loadRecords() {
+      statusMsg.classList.remove("hidden");
+      statusMsg.textContent = "جاري تحميل البيانات...";
+      recordsContainer.innerHTML = "";
+      try {
+        const snap = await recordsCol.orderBy("updatedAt", "desc").get();
+        allRecords = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        renderRecords(allRecords);
+      } catch (err) {
+        statusMsg.textContent = "حدث خطأ في جلب البيانات: " + err.message;
+      }
+    }
+
+    function renderRecords(list) {
+      recordsContainer.innerHTML = "";
+      if (list.length === 0) {
+        statusMsg.classList.remove("hidden");
+        statusMsg.textContent = "لا توجد بيانات مسجلة حتى الآن.";
+        return;
+      }
+      statusMsg.classList.add("hidden");
+      list.forEach(item => {
+        const card = document.createElement("div");
+        card.className = "record-card";
+        const imgSrc = item.photo || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='110' viewBox='0 0 100 110'%3E%3Crect width='100' height='110' fill='%23cbd5e1'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='%23475569' font-size='12'%3Eبدون صورة%3C/text%3E%3C/svg%3E";
+        card.innerHTML = `
+          <div class="card-top">
+            <div>
+              <div style="font-size: 1.1rem; font-weight: 800; color: var(--primary); margin-bottom: 4px;">${item.fullName || "-"}</div>
+              ${item.nickname ? `<div style="font-size: 0.9rem; color: #475569;"><strong>الشهرة:</strong> ${item.nickname}</div>` : ""}
+              ${item.nationalId ? `<div style="font-size: 0.9rem; color: #475569; margin-top: 4px;"><strong>الرقم القومي:</strong> ${item.nationalId}</div>` : ""}
+            </div>
+            <img src="${imgSrc}" class="person-photo" alt="صورة" />
+          </div>
+          <div class="info-row"><span class="info-label">اسم الأم:</span><span class="info-val">${item.motherName || "-"}</span></div>
+          <div class="info-row"><span class="info-label">الإقامة:</span><span class="info-val">${item.residence || "-"}</span></div>
+          <div class="info-row"><span class="info-label">النشاط:</span><span class="info-val">${item.activity || "-"}</span></div>
+          <div class="info-row"><span class="info-label">القضية:</span><span class="info-val">${item.caseNumber || "-"}</span></div>
+          <div class="info-row"><span class="info-label">التهمة:</span><span class="info-val">${item.charge || "-"}</span></div>
+          <div class="info-row"><span class="info-label">الحكم:</span><span class="info-val">${item.verdict || "-"}</span></div>
+          <div class="info-row"><span class="info-label">رقم العموم:</span><span class="info-val">${item.generalNumber || "-"}</span></div>
+          <div class="info-row"><span class="info-label">بداية الحبس:</span><span class="info-val">${item.prisonStart || "-"}</span></div>
+          <div class="info-row"><span class="info-label">نهاية الحبس:</span><span class="info-val">${item.prisonEnd || "-"}</span></div>
+          <div class="card-actions">
+            <button class="btn btn-primary edit-btn">تعديل</button>
+            <button class="btn btn-danger delete-btn">حذف</button>
+          </div>
+        `;
+        card.querySelector(".edit-btn").addEventListener("click", () => startEdit(item));
+        card.querySelector(".delete-btn").addEventListener("click", () => removeRecord(item.id, item.fullName));
+        recordsContainer.appendChild(card);
+      });
+    }
+
+    searchInput.addEventListener("input", (e) => {
+      const term = e.target.value.trim().toLowerCase();
+      const filtered = allRecords.filter(r =>
+        (r.fullName && r.fullName.toLowerCase().includes(term)) ||
+        (r.nickname && r.nickname.toLowerCase().includes(term)) ||
+        (r.nationalId && r.nationalId.includes(term))
+      );
+      renderRecords(filtered);
+    });
+
+    function startEdit(item) {
+      document.getElementById("form-title").textContent = "تعديل بيانات السجل";
+      document.getElementById("edit-id").value = item.id;
+      document.getElementById("fullName").value = item.fullName || "";
+      document.getElementById("nickname").value = item.nickname || "";
+      document.getElementById("nationalId").value = item.nationalId || "";
+      document.getElementById("motherName").value = item.motherName || "";
+      document.getElementById("residence").value = item.residence || "";
+      document.getElementById("activity").value = item.activity || "";
+      document.getElementById("caseNumber").value = item.caseNumber || "";
+      document.getElementById("charge").value = item.charge || "";
+      document.getElementById("verdict").value = item.verdict || "";
+      document.getElementById("generalNumber").value = item.generalNumber || "";
+      document.getElementById("prisonStart").value = item.prisonStart || "";
+      document.getElementById("prisonEnd").value = item.prisonEnd || "";
+      currentPhotoBase64 = item.photo || "";
+      if (currentPhotoBase64) {
+        photoPreview.src = currentPhotoBase64;
+        photoPreview.classList.remove("hidden");
+      } else {
+        photoPreview.classList.add("hidden");
+      }
+      formContainer.classList.remove("hidden");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    async function removeRecord(id, name) {
+      if (!confirm(`هل أنت متأكد من حذف سجل "${name}"؟`)) return;
+      try {
+        await recordsCol.doc(id).delete();
+        await loadRecords();
+      } catch (err) {
+        alert("حدث خطأ أثناء الحذف");
+      }
+    }
+
+    function resetForm() {
+      recordForm.reset();
+      document.getElementById("edit-id").value = "";
+      document.getElementById("form-title").textContent = "إضافة سجل جديد";
+      currentPhotoBase64 = "";
+      photoPreview.src = "";
+      photoPreview.classList.add("hidden");
+    }
+  </script>
+</body>
+</html>
