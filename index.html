@@ -72,7 +72,7 @@
     }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 
-    /* Record Card (Matches the user's paper layout) */
+    /* Record Card */
     .records-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 20px; }
     .record-card {
       background: var(--card); border: 2px solid #1e293b; border-radius: 14px; padding: 18px;
@@ -107,7 +107,7 @@
   <div id="login-screen" class="login-wrapper">
     <div class="login-box">
       <h2>تسجيل الدخول للنظام</h2>
-      <form id="login-form">
+      <form id="login-form" onsubmit="return false;">
         <div class="form-group">
           <label>البريد الإلكتروني</label>
           <input type="email" id="login-email" required placeholder="example@gmail.com" />
@@ -116,7 +116,7 @@
           <label>كلمة المرور</label>
           <input type="password" id="login-password" required placeholder="••••••••" />
         </div>
-        <button type="submit" class="btn btn-primary btn-block" id="login-btn">دخول</button>
+        <button type="button" class="btn btn-primary btn-block" id="login-btn">دخول</button>
         <p id="login-error" style="color: var(--danger); text-align: center; font-size: 0.9rem; margin-top: 10px;"></p>
       </form>
     </div>
@@ -130,13 +130,11 @@
     </header>
 
     <div class="container">
-      <!-- شريط البحث والإضافة -->
       <div class="toolbar">
         <input type="text" id="search-input" class="search-input" placeholder="ابحث بالاسم، الشهرة، أو الرقم القومي..." />
         <button id="toggle-form-btn" class="btn btn-success">+ إضافة شخص جديد</button>
       </div>
 
-      <!-- نموذج الإضافة والتعديل -->
       <div id="form-container" class="form-card hidden">
         <h3 id="form-title" style="margin-top: 0; color: var(--primary);">إضافة سجل جديد</h3>
         <form id="record-form">
@@ -206,7 +204,6 @@
         </form>
       </div>
 
-      <!-- عرض النتائج -->
       <div id="records-container" class="records-grid"></div>
       <div id="status-msg" class="status-msg">جاري تحميل البيانات...</div>
     </div>
@@ -236,10 +233,9 @@
     let allRecords = [];
     let currentPhotoBase64 = "";
 
-    // عناصر الواجهة
     const loginScreen = document.getElementById("login-screen");
     const appScreen = document.getElementById("app-screen");
-    const loginForm = document.getElementById("login-form");
+    const loginBtn = document.getElementById("login-btn");
     const loginError = document.getElementById("login-error");
     const formContainer = document.getElementById("form-container");
     const recordForm = document.getElementById("record-form");
@@ -249,7 +245,6 @@
     const photoInput = document.getElementById("photo-input");
     const photoPreview = document.getElementById("photo-preview");
 
-    // مراقبة حالة تسجيل الدخول
     onAuthStateChanged(auth, (user) => {
       if (user) {
         loginScreen.classList.add("hidden");
@@ -261,23 +256,33 @@
       }
     });
 
-    // تسجيل الدخول
-    loginForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
+    async function handleLogin() {
       loginError.textContent = "";
       const email = document.getElementById("login-email").value.trim();
       const password = document.getElementById("login-password").value;
+      if (!email || !password) {
+        loginError.textContent = "يرجى إدخال البريد الإلكتروني وكلمة المرور";
+        return;
+      }
+      loginBtn.disabled = true;
+      loginBtn.textContent = "جاري الدخول...";
       try {
         await signInWithEmailAndPassword(auth, email, password);
       } catch (err) {
-        loginError.textContent = "خطأ في البريد الإلكتروني أو كلمة المرور";
+        loginError.textContent = "خطأ في الدخول: " + (err.code || err.message);
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.textContent = "دخول";
       }
+    }
+
+    loginBtn.addEventListener("click", handleLogin);
+    document.getElementById("login-password").addEventListener("keypress", (e) => {
+      if (e.key === "Enter") handleLogin();
     });
 
-    // تسجيل الخروج
     document.getElementById("logout-btn").addEventListener("click", () => signOut(auth));
 
-    // فتح وإغلاق نموذج الإضافة
     document.getElementById("toggle-form-btn").addEventListener("click", () => {
       resetForm();
       formContainer.classList.remove("hidden");
@@ -287,7 +292,6 @@
       resetForm();
     });
 
-    // ضغط الصورة وتحويلها لحفظها في قاعدة البيانات
     photoInput.addEventListener("change", (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -311,7 +315,6 @@
       reader.readAsDataURL(file);
     });
 
-    // حفظ أو تعديل سجل
     recordForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const saveBtn = document.getElementById("save-btn");
@@ -354,7 +357,6 @@
       }
     });
 
-    // جلب البيانات
     async function loadRecords() {
       statusMsg.classList.remove("hidden");
       statusMsg.textContent = "جاري تحميل البيانات...";
@@ -365,11 +367,10 @@
         allRecords = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         renderRecords(allRecords);
       } catch (err) {
-        statusMsg.textContent = "حدث خطأ في جلب البيانات.";
+        statusMsg.textContent = "حدث خطأ في جلب البيانات: " + err.message;
       }
     }
 
-    // عرض الكروت
     function renderRecords(list) {
       recordsContainer.innerHTML = "";
       if (list.length === 0) {
@@ -414,7 +415,6 @@
       });
     }
 
-    // البحث الفوري
     searchInput.addEventListener("input", (e) => {
       const term = e.target.value.trim().toLowerCase();
       const filtered = allRecords.filter(r =>
@@ -425,7 +425,6 @@
       renderRecords(filtered);
     });
 
-    // بدء التعديل
     function startEdit(item) {
       document.getElementById("form-title").textContent = "تعديل بيانات السجل";
       document.getElementById("edit-id").value = item.id;
@@ -452,16 +451,10 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    // حذف سجل
     async function removeRecord(id, name) {
       if (!confirm(`هل أنت متأكد من حذف سجل "${name}"؟`)) return;
       try {
         await deleteDoc(doc(db, "records", id));
         await loadRecords();
       } catch (err) {
-        alert("حدث خطأ أثناء الحذف");
-      }
-    }
-
-    function resetForm() {
-      recor
+        alert("حدث خطأ أثناء
