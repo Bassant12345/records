@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>نظام إدارة البيانات والسجلات</title>
-  <!-- مكتبات Firebase بصيغة Script مباشر من أسرع CDN مفتوح -->
   <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-app-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-auth-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-firestore-compat.js"></script>
@@ -54,7 +53,7 @@
     .info-val { font-weight: 500; color: #0f172a; text-align: left; word-break: break-word; }
     .card-actions { display: flex; gap: 8px; margin-top: 15px; padding-top: 10px; border-top: 1px solid var(--border); }
     .card-actions .btn { flex: 1; padding: 8px; font-size: 0.85rem; }
-    .status-msg { text-align: center; padding: 20px; color: #64748b; }
+    .status-msg { text-align: center; padding: 30px 20px; color: #64748b; font-size: 1rem; }
   </style>
 </head>
 <body>
@@ -118,7 +117,7 @@
       </div>
 
       <div id="records-container" class="records-grid"></div>
-      <div id="status-msg" class="status-msg">جاري تحميل البيانات...</div>
+      <div id="status-msg" class="status-msg">اكتب الاسم أو الشهرة أو الرقم القومي في خانة البحث لعرض البيانات.</div>
     </div>
   </div>
 
@@ -235,8 +234,9 @@
       saveBtn.disabled = true;
       saveBtn.textContent = "جاري الحفظ...";
       const editId = document.getElementById("edit-id").value;
+      const fullNameVal = document.getElementById("fullName").value.trim();
       const data = {
-        fullName: document.getElementById("fullName").value.trim(),
+        fullName: fullNameVal,
         nickname: document.getElementById("nickname").value.trim(),
         nationalId: document.getElementById("nationalId").value.trim(),
         motherName: document.getElementById("motherName").value.trim(),
@@ -260,6 +260,7 @@
         }
         formContainer.classList.add("hidden");
         resetForm();
+        searchInput.value = fullNameVal;
         await loadRecords();
       } catch (err) {
         alert("حدث خطأ أثناء الحفظ: " + err.message);
@@ -270,23 +271,37 @@
     });
 
     async function loadRecords() {
-      statusMsg.classList.remove("hidden");
-      statusMsg.textContent = "جاري تحميل البيانات...";
-      recordsContainer.innerHTML = "";
       try {
         const snap = await recordsCol.orderBy("updatedAt", "desc").get();
         allRecords = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderRecords(allRecords);
+        filterAndRender();
       } catch (err) {
+        statusMsg.classList.remove("hidden");
         statusMsg.textContent = "حدث خطأ في جلب البيانات: " + err.message;
       }
+    }
+
+    function filterAndRender() {
+      const term = searchInput.value.trim().toLowerCase();
+      if (!term) {
+        recordsContainer.innerHTML = "";
+        statusMsg.classList.remove("hidden");
+        statusMsg.textContent = "اكتب الاسم أو الشهرة أو الرقم القومي في خانة البحث لعرض البيانات.";
+        return;
+      }
+      const filtered = allRecords.filter(r =>
+        (r.fullName && r.fullName.toLowerCase().includes(term)) ||
+        (r.nickname && r.nickname.toLowerCase().includes(term)) ||
+        (r.nationalId && r.nationalId.includes(term))
+      );
+      renderRecords(filtered);
     }
 
     function renderRecords(list) {
       recordsContainer.innerHTML = "";
       if (list.length === 0) {
         statusMsg.classList.remove("hidden");
-        statusMsg.textContent = "لا توجد بيانات مسجلة حتى الآن.";
+        statusMsg.textContent = "لا توجد نتائج مطابقة لبحثك.";
         return;
       }
       statusMsg.classList.add("hidden");
@@ -323,15 +338,7 @@
       });
     }
 
-    searchInput.addEventListener("input", (e) => {
-      const term = e.target.value.trim().toLowerCase();
-      const filtered = allRecords.filter(r =>
-        (r.fullName && r.fullName.toLowerCase().includes(term)) ||
-        (r.nickname && r.nickname.toLowerCase().includes(term)) ||
-        (r.nationalId && r.nationalId.includes(term))
-      );
-      renderRecords(filtered);
-    });
+    searchInput.addEventListener("input", filterAndRender);
 
     function startEdit(item) {
       document.getElementById("form-title").textContent = "تعديل بيانات السجل";
